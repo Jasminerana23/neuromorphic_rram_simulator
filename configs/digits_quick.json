@@ -1,0 +1,13 @@
+{
+  "dataset": "digits",
+  "sizes": [64, 128, 64, 10],
+  "seeds": [0, 1],
+  "epochs": 10,
+  "lr": 0.1,
+  "batch": 32,
+  "g_min": 1e-5,
+  "g_max": 1e-3,
+  "noise_sigmas": [0.0, 0.10],
+  "easy_grid": [0.80, 0.90],
+  "med_grid": [0.40, 0.60]
+}

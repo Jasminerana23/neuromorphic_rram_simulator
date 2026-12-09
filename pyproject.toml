@@ -1,0 +1,18 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "rram-sim"
+version = "0.1.0"
+description = "Behavioural RRAM crossbar simulator with confidence-based adaptive precision"
+readme = "README.md"
+license = {text = "MIT"}
+requires-python = ">=3.8"
+dependencies = ["numpy", "scikit-learn"]
+
+[project.scripts]
+rram-sim = "rram_sim.cli:main"
+
+[tool.setuptools]
+packages = ["rram_sim"]
