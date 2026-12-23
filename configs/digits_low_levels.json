@@ -1,0 +1,14 @@
+{
+  "dataset": "digits",
+  "sizes": [64, 128, 64, 10],
+  "seeds": [0, 1, 2, 3, 4],
+  "epochs": 50,
+  "lr": 0.1,
+  "batch": 32,
+  "g_min": 1e-5,
+  "g_max": 1e-3,
+  "noise_sigmas": [0.0, 0.05, 0.10],
+  "levels": [4, 16, 64, 256],
+  "threshold_grid": [0.50, 0.60, 0.70, 0.80, 0.90, 0.95, 0.99],
+  "energy": {"v_read": 0.1, "t_read": 1e-3, "e_adc_unit": 1e-14}
+}

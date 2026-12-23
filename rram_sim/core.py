@@ -3,7 +3,10 @@ import numpy as np
 from sklearn.datasets import load_digits
 from sklearn.model_selection import train_test_split
 
-LEVELS = (64, 128, 256)
+from . import energy as en
+
+DEFAULT_LEVELS = (64, 128, 256)
+LEVELS = DEFAULT_LEVELS  # kept for backward compatibility
 
 
 def load_dataset(name):
@@ -68,6 +71,15 @@ def map_differential(W, L, g_min, g_max):
     return Gp, Gn, Wmax
 
 
+def mean_conductance(W, L, g_min, g_max):
+    """Mean mapped conductance over all G+ and G- devices (noise-free mapping)."""
+    vals = []
+    for w in W:
+        Gp, Gn, _ = map_differential(w, L, g_min, g_max)
+        vals += [Gp.ravel(), Gn.ravel()]
+    return float(np.concatenate(vals).mean())
+
+
 def effective_weights(W, L, sigma, rng, g_min, g_max):
     """Map to differential conductances, add multiplicative read noise, map back."""
     eff = []
@@ -80,30 +92,83 @@ def effective_weights(W, L, sigma, rng, g_min, g_max):
     return eff
 
 
-def adaptive_select(conf, P, Te, Tm):
-    tier = np.where(conf >= Te, 0, np.where(conf >= Tm, 1, 2))
-    preds = np.stack([P[L].argmax(axis=1) for L in LEVELS])
+# ---------------------------------------------------------------- config helpers
+def get_levels(cfg):
+    """Ascending list of conductance levels; the first is the cheap first pass."""
+    levels = [int(L) for L in cfg.get("levels", DEFAULT_LEVELS)]
+    if len(levels) < 2 or levels != sorted(set(levels)) or levels[0] < 2:
+        raise ValueError("levels must be >= 2 distinct integers >= 2 in ascending order")
+    return levels
+
+
+def get_threshold_grids(cfg, n_levels):
+    """One candidate list per threshold (n_levels - 1 thresholds, strictly decreasing).
+
+    Accepts "threshold_grids" (list of lists), "threshold_grid" (one list shared by
+    all thresholds), or the legacy "easy_grid" + "med_grid" pair for 3 levels.
+    """
+    n_thr = n_levels - 1
+    if "threshold_grids" in cfg:
+        grids = cfg["threshold_grids"]
+    elif "threshold_grid" in cfg:
+        grids = [cfg["threshold_grid"]] * n_thr
+    elif n_levels == 3 and "easy_grid" in cfg and "med_grid" in cfg:
+        grids = [cfg["easy_grid"], cfg["med_grid"]]
+    else:
+        raise ValueError("config needs threshold_grids, threshold_grid, or easy_grid+med_grid")
+    if len(grids) != n_thr:
+        raise ValueError(f"{n_levels} levels need {n_thr} threshold grids, got {len(grids)}")
+    return [list(g) for g in grids]
+
+
+# ------------------------------------------------------------- adaptive selection
+def assign_tiers(conf, thresholds):
+    """Tier = number of thresholds the confidence falls below (thresholds decreasing)."""
+    tier = np.zeros(len(conf), dtype=int)
+    for T in thresholds:
+        tier += (conf < T)
+    return tier
+
+
+def adaptive_select(conf, P, thresholds, levels, preds=None):
+    if preds is None:
+        preds = np.stack([P[L].argmax(axis=1) for L in levels])
+    tier = assign_tiers(conf, thresholds)
     pred = preds[tier, np.arange(len(tier))]
-    levels = np.array(LEVELS)[tier]
-    return pred, levels, tier
+    return pred, np.array(levels)[tier], tier
 
 
-def tune_thresholds(conf_va, P_va, y_va, easy_grid, med_grid):
+def _decreasing_combos(grids, prefix=()):
+    if len(prefix) == len(grids):
+        yield prefix
+        return
+    for t in grids[len(prefix)]:
+        if prefix and t >= prefix[-1]:
+            continue
+        yield from _decreasing_combos(grids, prefix + (t,))
+
+
+def tune_thresholds(conf_va, P_va, y_va, grids, levels):
+    """Grid search on validation data: best accuracy, ties -> fewer average levels."""
+    preds = np.stack([P_va[L].argmax(axis=1) for L in levels])
     best = None
-    for Te in easy_grid:
-        for Tm in med_grid:
-            if Tm >= Te:
-                continue
-            pred, lv, _ = adaptive_select(conf_va, P_va, Te, Tm)
-            key = (np.mean(pred == y_va), -lv.mean())
-            if best is None or key > best[0]:
-                best = (key, Te, Tm)
-    return best[1], best[2]
+    for thr in _decreasing_combos(grids):
+        pred, lv, _ = adaptive_select(conf_va, P_va, thr, levels, preds)
+        key = (np.mean(pred == y_va), -lv.mean())
+        if best is None or key > best[0]:
+            best = (key, thr)
+    if best is None:
+        raise ValueError("no strictly decreasing threshold combination in the grids")
+    return list(best[1])
 
 
 def run_experiment(cfg):
     X, y = load_dataset(cfg["dataset"])
     g_min, g_max = cfg["g_min"], cfg["g_max"]
+    levels = get_levels(cfg)
+    grids = get_threshold_grids(cfg, len(levels))
+    eparams = en.get_energy_params(cfg)
+    n_cells, n_cols = en.network_counts(cfg["sizes"])
     rows = []
     for seed in cfg["seeds"]:
         rng = np.random.default_rng(seed)
@@ -113,21 +178,35 @@ def run_experiment(cfg):
         W, b = init_mlp(cfg["sizes"], rng)
         train(X_tr, y_tr, W, b, rng, cfg["epochs"], cfg["lr"], cfg["batch"])
 
+        e_by_level = [en.energy_fixed(L, mean_conductance(W, L, g_min, g_max),
+                                      n_cells, n_cols, **eparams) for L in levels]
+
         for sigma in cfg["noise_sigmas"]:
             P_va, P_te = {}, {}
-            for L in LEVELS:
+            for L in levels:
                 eff = effective_weights(W, L, sigma, rng, g_min, g_max)
                 P_va[L] = forward(X_va, eff, b)[0][-1]
                 P_te[L] = forward(X_te, eff, b)[0][-1]
 
-            Te, Tm = tune_thresholds(P_va[64].max(axis=1), P_va, y_va,
-                                     cfg["easy_grid"], cfg["med_grid"])
-            pred, lv, _ = adaptive_select(P_te[64].max(axis=1), P_te, Te, Tm)
+            thr = tune_thresholds(P_va[levels[0]].max(axis=1), P_va, y_va, grids, levels)
+            pred, lv, tier = adaptive_select(P_te[levels[0]].max(axis=1), P_te, thr, levels)
+            fracs = [float(np.mean(tier == k)) for k in range(len(levels))]
+            e_adapt = en.energy_adaptive(fracs, e_by_level)
 
-            row = {"seed": seed, "sigma": sigma, "T_easy": Te, "T_med": Tm,
-                   "adaptive_acc": float(np.mean(pred == y_te)),
-                   "adaptive_avg_levels": float(lv.mean())}
-            for L in LEVELS:
+            row = {"seed": seed, "sigma": sigma}
+            for i, T in enumerate(thr, 1):
+                row[f"T{i}"] = T
+            if len(levels) == 3:  # legacy column names
+                row["T_easy"], row["T_med"] = thr
+            row["adaptive_acc"] = float(np.mean(pred == y_te))
+            row["adaptive_avg_levels"] = float(lv.mean())
+            for k, L in enumerate(levels):
+                row[f"tier{k}_frac"] = fracs[k]
+            for L in levels:
                 row[f"fixed{L}_acc"] = float(np.mean(P_te[L].argmax(axis=1) == y_te))
+            for L, e in zip(levels, e_by_level):
+                row[f"energy_fixed{L}_J"] = e
+            row["energy_adaptive_J"] = e_adapt
+            row[f"energy_adaptive_vs_fixed{levels[0]}_pct"] = 100 * (e_adapt / e_by_level[0] - 1)
             rows.append(row)
     return rows

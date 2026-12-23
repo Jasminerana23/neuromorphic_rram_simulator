@@ -6,9 +6,15 @@ import numpy as np
 
 from .core import run_experiment
 
-KEYS = [("fixed64_acc", "Fixed 64"), ("fixed128_acc", "Fixed 128"),
-        ("fixed256_acc", "Fixed 256"), ("adaptive_acc", "Adaptive"),
-        ("adaptive_avg_levels", "Avg levels")]
+def summary_keys(rows):
+    """Fixed-level accuracy columns (ascending), then adaptive, avg levels, energy."""
+    fixed = sorted((k for k in rows[0] if k.startswith("fixed") and k.endswith("_acc")),
+                   key=lambda k: int(k[5:-4]))
+    keys = [(k, f"Fixed {k[5:-4]}") for k in fixed]
+    keys += [("adaptive_acc", "Adaptive"), ("adaptive_avg_levels", "Avg levels")]
+    keys += [(k, "Energy vs fixed-" + k.split("fixed")[1].split("_")[0] + " (%)")
+             for k in rows[0] if k.startswith("energy_adaptive_vs_fixed")]
+    return keys
 
 
 def write_csv(rows, path):
@@ -23,13 +29,13 @@ def summarize(rows):
     for sigma in sorted({r["sigma"] for r in rows}):
         sub = [r for r in rows if r["sigma"] == sigma]
         print(f"sigma = {sigma * 100:.1f}%   ({len(sub)} seeds)")
-        for key, name in KEYS:
+        for key, name in summary_keys(rows):
             v = np.array([r[key] for r in sub], dtype=float)
             if key.endswith("_acc"):
                 txt = f"{100 * v.mean():.2f} ± {100 * v.std():.2f} %"
             else:
                 txt = f"{v.mean():.1f} ± {v.std():.1f}"
-            print(f"  {name:12s}: {txt}")
+            print(f"  {name:22s}: {txt}")
     print("=" * 70)
 
 

@@ -2,7 +2,7 @@
 
 
 
-A Python simulator for RRAM-based neuromorphic computing. It maps trained neural network weights onto a differential RRAM crossbar model and runs inference with a matrix-vector product that follows Ohm's and Kirchhoff's laws. It also includes an adaptive precision controller that selects 64, 128, or 256 conductance levels per input based on prediction confidence.
+A Python simulator for RRAM-based neuromorphic computing. It maps trained neural network weights onto a differential RRAM crossbar model and runs inference with a matrix-vector product that follows Ohm's and Kirchhoff's laws. It also includes an adaptive precision controller that selects among configurable conductance levels (default 64, 128, or 256) per input based on prediction confidence.
 
 
 
@@ -71,6 +71,24 @@ python mnist_numpy.py             # MNIST 784-input (downloads data on first run
 ```
 
 
+
+## Configuring an experiment
+
+The command-line runner and the web interface both read these settings (see `configs/`):
+
+```bash
+rram-sim run configs/digits_default.json --out results.csv
+```
+
+| Key | Meaning |
+|---|---|
+| `levels` | Ascending conductance levels, default `[64, 128, 256]`. The first level is the cheap first pass that supplies the confidence; any number of levels works, e.g. `[4, 16, 64, 256]`. |
+| `threshold_grids` | One candidate list per threshold (`len(levels) - 1` lists). Thresholds must strictly decrease. Alternatives: `threshold_grid` (one list shared by all thresholds), or the legacy `easy_grid` + `med_grid` for three levels. |
+| `energy` | Assumed energy parameters: `v_read` (V), `t_read` (s), `e_adc_unit` (J). Defaults: 0.1, 1e-3, 1e-14. |
+
+Each CSV row also records the fraction of samples in each tier and the assumption-based energy of every fixed level and of the adaptive policy. Energy values are relative comparisons from an assumed model, not measurements.
+
+`configs/digits_low_levels.json` is an example with `[4, 16, 64, 256]`. Note that a differential pair stores `2L - 1` distinct weight values from `L` conductance levels per device.
 
 ## Using your own weights
 
