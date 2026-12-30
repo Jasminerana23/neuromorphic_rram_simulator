@@ -171,6 +171,8 @@ def run_experiment(cfg):
     levels = get_levels(cfg)
     grids = get_threshold_grids(cfg, len(levels))
     eparams = en.get_energy_params(cfg)
+    from . import adc as adcm
+    adc = adcm.get_adc(cfg)  # None = ideal ADC, bits follow log2(levels) in the energy model
     n_cells, n_cols = en.network_counts(cfg["sizes"])
     rows = []
     for seed in cfg["seeds"]:
@@ -181,15 +183,22 @@ def run_experiment(cfg):
         W, b = init_mlp(cfg["sizes"], rng)
         train(X_tr, y_tr, W, b, rng, cfg["epochs"], cfg["lr"], cfg["batch"])
 
-        e_by_level = [en.energy_fixed(L, mean_conductance(W, L, g_min, g_max),
-                                      n_cells, n_cols, **eparams) for L in levels]
+        e_by_level = [en.energy_fixed(L, mean_conductance(W, L, g_min, g_max), n_cells, n_cols, **eparams,
+                                      adc_bits=None if adc is None else adc["bits"]) for L in levels]
+        if adc is not None:
+            R_adc = adcm.calibrate(X_tr, W, b, adc["clip_percentile"])
 
         for sigma in cfg["noise_sigmas"]:
             P_va, P_te = {}, {}
             for L in levels:
                 eff = effective_weights(W, L, sigma, rng, g_min, g_max)
-                P_va[L] = forward(X_va, eff, b)[0][-1]
-                P_te[L] = forward(X_te, eff, b)[0][-1]
+                if adc is None:
+                    P_va[L] = forward(X_va, eff, b)[0][-1]
+                    P_te[L] = forward(X_te, eff, b)[0][-1]
+                else:
+                    ws, rs = [[w] for w in eff], [[r] for r in R_adc]
+                    P_va[L] = adcm.forward_adc(X_va, ws, b, rs, adc["bits"])
+                    P_te[L] = adcm.forward_adc(X_te, ws, b, rs, adc["bits"])
 
             thr = tune_thresholds(P_va[levels[0]].max(axis=1), P_va, y_va, grids, levels)
             pred, lv, tier = adaptive_select(P_te[levels[0]].max(axis=1), P_te, thr, levels)

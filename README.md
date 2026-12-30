@@ -92,19 +92,27 @@ Each CSV row also records the fraction of samples in each tier and the assumptio
 
 ## Bit-sliced precision switching
 
-Re-running the array at a higher level count costs a full extra read, so escalation cannot save energy. `slice_levels` switches precision by reading extra arrays instead:
+Re-running the array at a higher level count costs a full extra read. `slice_levels` switches precision with extra arrays instead:
 
 ```json
 "slice_levels": [8, 4]
 ```
 
-Slice 0 holds the weights at 8 levels (identical to a fixed 8-level array). Slice 1 holds the remaining quantization error at 4 levels, added digitally. Every input reads slice 0; only low-confidence inputs also read slice 1, once, with nothing re-read. Tier k is equivalent to a single array with `L_eq(k) - 1 = (L_eq(k-1) - 1) * 2 * (L_k - 1)` levels (`[8, 4]` gives 8 and 43).
+Slice 0 holds the weights at 8 levels (identical to a fixed 8-level array). Slice 1 holds the remaining quantization error at 4 levels, added digitally. Tier k is equivalent to a single array with `L_eq(k) - 1 = (L_eq(k-1) - 1) * 2 * (L_k - 1)` levels (`[8, 4]` gives 8 and 43).
 
-```bash
-rram-sim run configs/digits_sliced.json --out sliced.csv
+Energy accounting is per layer. A sample that escalates changes the activations feeding layer 2 onwards, so those layers are read again with all slices; only layer 1 reuses its slice-0 result.
+
+## ADC model
+
+By default the energy model ties ADC bits to `log2(levels)`, which is optimistic: a real ADC must digitize the column sum, so its resolution is independent of the number of weight levels. Add an `adc` block to model that:
+
+```json
+"adc": {"bits": 6, "clip_percentile": 99.9}
 ```
 
-The result depends strongly on the assumed energy model: when cell reads dominate, a second array read costs about as much as a re-read; when the ADC dominates, it can pay off. The model assumes ADC bits follow the slice's level count, which real macros may not (ADC resolution is set by the column sum range). Array area and the cost of programming a second array are not modelled.
+Each array's column output is quantized to `bits` bits over a range calibrated as the given percentile of |output| on the training set (outputs beyond it saturate). `slice_bits` optionally sets bits per slice. With `adc`, the energy model charges ADC energy by `bits`, not by levels. Examples: `configs/digits_adc.json`, `configs/digits_sliced_adc.json`.
+
+Finding on digits (10 seeds): accuracy needs at least 5 to 6 ADC bits; with ADC bits modelled independently, bit-sliced adaptive precision gives no energy saving over a fixed 16-level array at the same ADC bits, and ADC resolution is by far the larger energy lever. Array area, DAC cost and programming a second array are not modelled.
 
 ## Using your own weights
 

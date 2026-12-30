@@ -27,8 +27,9 @@ def network_counts(sizes):
     return n_cells, n_cols
 
 
-def energy_fixed(L, g_mean, n_cells, n_cols, v_read, t_read, e_adc_unit):
-    bits = math.ceil(math.log2(L))
+def energy_fixed(L, g_mean, n_cells, n_cols, v_read, t_read, e_adc_unit, adc_bits=None):
+    """One read of an array with L levels. ADC bits follow log2(L) unless adc_bits is given."""
+    bits = math.ceil(math.log2(L)) if adc_bits is None else adc_bits
     return n_cells * g_mean * v_read ** 2 * t_read + n_cols * e_adc_unit * 2 ** bits
 
 
@@ -37,9 +38,30 @@ def energy_adaptive(tier_fracs, e_by_level):
     return e_by_level[0] + sum(f * e for f, e in zip(tier_fracs[1:], e_by_level[1:]))
 
 
+def layer_counts(sizes):
+    """(devices read, ADC conversions) for each layer separately."""
+    return [(2 * a * b, b) for a, b in zip(sizes[:-1], sizes[1:])]
+
+
+def energy_adaptive_layered(tier_fracs, e):
+    """Bit-sliced policy for a multi-layer network. e[l][j] = energy of reading slice j of layer l.
+
+    Every sample reads slice 0 of every layer. A sample that escalates to tier k changes the
+    activations feeding layer 2 onwards, so those layers must be read again with all slices
+    0..k; only layer 1 (whose input is the raw image) reuses its slice-0 result and just adds
+    slices 1..k. Total:  E = sum_l e[l][0] + sum_k f_k * ( sum_{j=1..k} e[0][j]
+                                              + sum_{l>=1} sum_{j=0..k} e[l][j] ).
+    """
+    total = sum(layer[0] for layer in e)
+    for k in range(1, len(tier_fracs)):
+        extra = sum(e[0][1:k + 1]) + sum(sum(layer[:k + 1]) for layer in e[1:])
+        total += tier_fracs[k] * extra
+    return total
+
+
 def energy_adaptive_cascade(tier_fracs, e_slices):
-    """Bit-sliced policy: every sample reads slice 0; a sample ending in tier k also
-    reads slices 1..k once (partial sums are kept, nothing is re-read).
+    """Idealized single-layer bound: nothing is ever re-read (all partial sums reusable).
+    NOT valid for multi-layer networks (see energy_adaptive_layered); kept as a lower bound.
         E = E_0 + sum_{k>=1} f_k * (E_1 + ... + E_k)
     """
     total = e_slices[0]
