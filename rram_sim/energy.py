@@ -35,3 +35,14 @@ def energy_fixed(L, g_mean, n_cells, n_cols, v_read, t_read, e_adc_unit):
 def energy_adaptive(tier_fracs, e_by_level):
     """tier_fracs[k] = fraction of samples whose final tier is k (tier 0 = no re-run)."""
     return e_by_level[0] + sum(f * e for f, e in zip(tier_fracs[1:], e_by_level[1:]))
+
+
+def energy_adaptive_cascade(tier_fracs, e_slices):
+    """Bit-sliced policy: every sample reads slice 0; a sample ending in tier k also
+    reads slices 1..k once (partial sums are kept, nothing is re-read).
+        E = E_0 + sum_{k>=1} f_k * (E_1 + ... + E_k)
+    """
+    total = e_slices[0]
+    for k in range(1, len(e_slices)):
+        total += tier_fracs[k] * sum(e_slices[1:k + 1])
+    return total

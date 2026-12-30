@@ -62,8 +62,8 @@ def quantize_sym(W, L):
     return Wmax * np.round(W / Wmax * (L - 1)) / (L - 1)
 
 
-def map_differential(W, L, g_min, g_max):
-    Wmax = np.abs(W).max()
+def map_differential(W, L, g_min, g_max, wmax=None):
+    Wmax = np.abs(W).max() if wmax is None else wmax
     kp = np.round(np.maximum(W, 0) / Wmax * (L - 1))
     kn = np.round(np.maximum(-W, 0) / Wmax * (L - 1))
     Gp = g_min + (g_max - g_min) * kp / (L - 1)
@@ -163,6 +163,9 @@ def tune_thresholds(conf_va, P_va, y_va, grids, levels):
 
 
 def run_experiment(cfg):
+    if "slice_levels" in cfg:  # bit-sliced precision switching (see slicing.py)
+        from .slicing import run_experiment_sliced
+        return run_experiment_sliced(cfg)
     X, y = load_dataset(cfg["dataset"])
     g_min, g_max = cfg["g_min"], cfg["g_max"]
     levels = get_levels(cfg)
