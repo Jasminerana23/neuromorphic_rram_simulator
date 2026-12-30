@@ -62,3 +62,18 @@ def test_sliced_experiment_with_adc_runs():
     r = run_experiment(_cfg(slice_levels=[8, 4], adc={"bits": 6}))[0]
     assert r["tier0_frac"] + r["tier1_frac"] == pytest.approx(1.0)
     assert r["energy_adaptive_J"] >= r["energy_slice0_J"]
+
+
+def test_adaptive_adc_tiers_run_and_are_consistent():
+    r = run_experiment(_cfg(array_levels=16, adc_tier_bits=[4, 6]))[0]
+    assert r["tier0_frac"] + r["tier1_frac"] == pytest.approx(1.0)
+    assert 4 <= r["adaptive_avg_bits"] <= 6
+    # every sample is processed at 4 bits first, so adaptive can never cost less than fixed-4
+    assert r["energy_adaptive_J"] >= r["energy_fixed4bit_J"]
+    assert r["energy_adaptive_J"] <= r["energy_fixed4bit_J"] + r["energy_fixed6bit_J"]
+    assert {"fixed4bit_acc", "fixed6bit_acc", "adaptive_acc"} <= set(r)
+
+
+def test_adc_tier_bits_validated():
+    with pytest.raises(ValueError):
+        run_experiment(_cfg(array_levels=16, adc_tier_bits=[6, 4]))

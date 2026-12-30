@@ -16,8 +16,20 @@ def sliced_summary_keys(rows):
     return keys
 
 
+def adc_tier_summary_keys(rows):
+    fixed = sorted((k for k in rows[0] if k.startswith("fixed") and k.endswith("bit_acc")),
+                   key=lambda k: int(k[5:-7]))
+    keys = [(k, f"Fixed {k[5:-7]}-bit ADC") for k in fixed]
+    keys += [("adaptive_acc", "Adaptive ADC bits"), ("adaptive_avg_bits", "Avg ADC bits")]
+    keys += [(k, "Energy vs fixed-" + k[len("energy_adaptive_vs_fixed"):-4] + " (%)")
+             for k in rows[0] if k.startswith("energy_adaptive_vs_fixed")]
+    return keys
+
+
 def summary_keys(rows):
     """Fixed-level accuracy columns (ascending), then adaptive, avg levels, energy."""
+    if "adaptive_avg_bits" in rows[0]:
+        return adc_tier_summary_keys(rows)
     if "slice_tier0_acc" in rows[0]:
         return sliced_summary_keys(rows)
     fixed = sorted((k for k in rows[0] if k.startswith("fixed") and k.endswith("_acc")),

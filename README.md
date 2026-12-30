@@ -114,6 +114,16 @@ Each array's column output is quantized to `bits` bits over a range calibrated a
 
 Finding on digits (10 seeds): accuracy needs at least 5 to 6 ADC bits; with ADC bits modelled independently, bit-sliced adaptive precision gives no energy saving over a fixed 16-level array at the same ADC bits, and ADC resolution is by far the larger energy lever. Array area, DAC cost and programming a second array are not modelled.
 
+## Adaptive ADC resolution
+
+```json
+"array_levels": 16, "adc_tier_bits": [4, 6]
+```
+
+One 16-level array; every input is converted at 4 ADC bits first, and low-confidence inputs are processed again at 6 bits. The whole network is re-run for an escalated input (its hidden activations change), so the energy is `E(4) + f * E(6)`. Thresholds are tuned on validation as usual. Example: `configs/digits_adc_tiers.json`.
+
+Finding on digits (10 seeds, noise 0 and 10%): [4, 6] reaches the accuracy of a fixed 5-bit ADC (difference within error) and sits above the interpolated fixed-design frontier. It saves ~30% energy when ADC energy dominates (about 4x the cell read energy), and costs 3 to 9% more when cell reads dominate. This rests on the assumed ADC energy scaling of 2^bits.
+
 ## Using your own weights
 
 

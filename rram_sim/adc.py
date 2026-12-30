@@ -62,3 +62,60 @@ def forward_adc(X, ws, b, ranges, bits):
         z = y + b[l]
         a = softmax(z) if l == len(ws) - 1 else np.maximum(0, z)
     return a
+
+
+def run_experiment_adc_tiers(cfg):
+    """Adaptive ADC resolution on ONE array (`array_levels`): tier k converts at adc_tier_bits[k].
+
+    Every sample is processed at the lowest bits first. Low-confidence samples are processed
+    again, through the whole network, at their tier's bits (escalation changes the hidden
+    activations, so held analog values from the first pass cannot be refined). Energy:
+        E = E(b_0) + sum_{k>=1} f_k * E(b_k)       (full network pass each time)
+    """
+    from . import core
+    from . import energy as en
+    X, y = core.load_dataset(cfg["dataset"])
+    g_min, g_max = cfg["g_min"], cfg["g_max"]
+    L = int(cfg["array_levels"])
+    tb = [int(v) for v in cfg["adc_tier_bits"]]
+    if len(tb) < 2 or tb != sorted(set(tb)) or tb[0] < 2:
+        raise ValueError("adc_tier_bits must be >= 2 distinct ascending integers >= 2")
+    grids = core.get_threshold_grids(cfg, len(tb))
+    ep = en.get_energy_params(cfg)
+    pct = float(cfg.get("adc_clip_percentile", 99.9))
+    n_cells, n_cols = en.network_counts(cfg["sizes"])
+    rows = []
+    for seed in cfg["seeds"]:
+        rng = np.random.default_rng(seed)
+        X_tv, X_te, y_tv, y_te = core.train_test_split(X, y, test_size=0.2, random_state=seed, stratify=y)
+        X_tr, X_va, y_tr, y_va = core.train_test_split(X_tv, y_tv, test_size=0.2, random_state=seed, stratify=y_tv)
+        W, bias = core.init_mlp(cfg["sizes"], rng)
+        core.train(X_tr, y_tr, W, bias, rng, cfg["epochs"], cfg["lr"], cfg["batch"])
+        g = core.mean_conductance(W, L, g_min, g_max)
+        e_bits = [en.energy_fixed(L, g, n_cells, n_cols, **ep, adc_bits=k) for k in tb]
+        R = calibrate(X_tr, W, bias, pct)
+        for sigma in cfg["noise_sigmas"]:
+            eff = core.effective_weights(W, L, sigma, rng, g_min, g_max)  # same noisy array for all tiers
+            ws, rs = [[w] for w in eff], [[r] for r in R]
+            P_va = {k: forward_adc(X_va, ws, bias, rs, k) for k in tb}
+            P_te = {k: forward_adc(X_te, ws, bias, rs, k) for k in tb}
+            thr = core.tune_thresholds(P_va[tb[0]].max(axis=1), P_va, y_va, grids, tb)
+            pred, bits_used, tier = core.adaptive_select(P_te[tb[0]].max(axis=1), P_te, thr, tb)
+            fracs = [float(np.mean(tier == k)) for k in range(len(tb))]
+            e_adapt = en.energy_adaptive(fracs, e_bits)
+            row = {"seed": seed, "sigma": sigma}
+            for i, T in enumerate(thr, 1):
+                row[f"T{i}"] = T
+            row["adaptive_acc"] = float(np.mean(pred == y_te))
+            row["adaptive_avg_bits"] = float(bits_used.mean())
+            for k in range(len(tb)):
+                row[f"tier{k}_frac"] = fracs[k]
+            for k in tb:
+                row[f"fixed{k}bit_acc"] = float(np.mean(P_te[k].argmax(axis=1) == y_te))
+            for k, e in zip(tb, e_bits):
+                row[f"energy_fixed{k}bit_J"] = e
+            row["energy_adaptive_J"] = e_adapt
+            for k, e in zip(tb, e_bits):
+                row[f"energy_adaptive_vs_fixed{k}bit_pct"] = 100 * (e_adapt / e - 1)
+            rows.append(row)
+    return rows

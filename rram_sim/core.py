@@ -163,6 +163,9 @@ def tune_thresholds(conf_va, P_va, y_va, grids, levels):
 
 
 def run_experiment(cfg):
+    if "adc_tier_bits" in cfg:  # adaptive ADC resolution on one array (see adc.py)
+        from .adc import run_experiment_adc_tiers
+        return run_experiment_adc_tiers(cfg)
     if "slice_levels" in cfg:  # bit-sliced precision switching (see slicing.py)
         from .slicing import run_experiment_sliced
         return run_experiment_sliced(cfg)
